@@ -2,6 +2,7 @@ import os
 import numpy as np
 import soundfile as sf
 import matplotlib.pyplot as plt
+from synth import build_wave
 
 SAMPLE_DIR = "samples"
 
@@ -195,8 +196,6 @@ def analyze_decay(filename, window=0.02, split_db=-20, t_max=None):
 #analyze_decay("Piano.mf.D5.aiff")
 
 def plot_shape_evolution(filename, levels=(0.020, 0.004), n_periods=5):
-    """Compare the wave shape near the strike and at moments when the
-    amplitude has decayed to each value in `levels`."""
     data, sample_rate = load_sample(filename)
     tn = np.arange(len(data)) / sample_rate
 
@@ -237,4 +236,110 @@ def plot_shape_evolution(filename, levels=(0.020, 0.004), n_periods=5):
     plt.tight_layout()
     plt.show()
 
-plot_shape_evolution("Piano.ff.C4.aiff")
+#plot_shape_evolution("Piano.ff.C4.aiff")
+
+def power_spectrum(filename, t_offset=0.05, duration=0.5, plot=True):
+    data, sample_rate = load_sample(filename)
+
+    i_peak = np.argmax(np.abs(data))
+    i_start = i_peak + int(t_offset * sample_rate)
+    N = int(duration * sample_rate)
+    segment = data[i_start:i_start + N]
+
+    window = np.hanning(N)
+    segment_w = segment * window
+
+    c = np.fft.rfft(segment_w)
+    freqs = np.fft.rfftfreq(N, d=1/sample_rate)
+    power = np.abs(c)**2
+    amps = 2 * np.abs(c) / np.sum(window)
+
+    if plot:
+        power_db = 10 * np.log10(power / np.max(power) + 1e-20)
+        plt.plot(freqs, power_db, linewidth=0.8)
+        plt.xlim(0, 5000)
+        plt.ylim(-80, 5)
+        plt.title(f"{filename}: power spectrum ({duration} s, Δf = {1/duration:.1f} Hz)")
+        plt.xlabel("Frequency (Hz)")
+        plt.ylabel("Power (dB relative to max)")
+        plt.grid(True, alpha=0.3)
+        plt.show()
+
+    return freqs, power, amps
+
+def find_harmonics(freqs, amps, f0, n_harmonics=20, search=0.25, min_db=-60):
+    f_n = []
+    A_n = []
+    spacing = f0                       # first guess: harmonics at n * f0
+
+    for n in range(1, n_harmonics + 1):
+        center = n * spacing           # predicted position of harmonic n
+
+        # indices of the frequencies inside the search window
+        in_window = np.where(np.abs(freqs - center) < search * f0)[0]
+
+        # index (in the full array) of the highest peak inside the window
+        i_best = in_window[np.argmax(amps[in_window])]
+
+        # stop if this harmonic is lost in the noise
+        if n > 1:
+            level_db = 20 * np.log10(amps[i_best] / A_n[0])
+            if level_db < min_db:
+                break
+
+        f_n.append(freqs[i_best])
+        A_n.append(amps[i_best])
+        spacing = freqs[i_best] / n
+
+    return np.array(f_n), np.array(A_n)
+
+
+power_spectrum("Piano.mf.C4.aiff")
+
+filename = "Piano.mf.C4.aiff"
+f0 = note_to_freq(filename.split(".")[-2])
+freqs, power, amps = power_spectrum(filename, plot=False)
+f_n, A_n = find_harmonics(freqs, amps, f0)
+
+for n in range(len(f_n)):
+    print(f"n={n+1:2d}  f={f_n[n]:7.1f} Hz  ratio={f_n[n]/((n+1)*f0):.4f}  "
+      f"level={20*np.log10(A_n[n]/A_n[0]):6.1f} dB")
+
+
+def get_profile(filename, n_harmonics=20, search=0.25, min_db=-60):
+    f0 = note_to_freq(filename.split(".")[-2])
+    freqs, power, amps = power_spectrum(filename, plot=False)
+    f_n, A_n = find_harmonics(freqs, amps, f0, n_harmonics, search, min_db)
+    return f_n / f_n[0], A_n / A_n[0]
+
+
+KEYBOARD_NOTES = ["C4", "Db4", "D4", "Eb4", "E4", "F4", "Gb4", "G4", "Ab4", 
+                  "A4", "Bb4", "B4", "C5", "Db5", "D5", "Eb5", "E5"]
+
+
+def build_profiles(instrument="Piano", dynamic="mf"):
+    """Measure the timbre profile of every keyboard note.
+    Returns {note: (ratios, rel_amps)}."""
+    profiles = {}
+    for note in KEYBOARD_NOTES:
+        filename = f"{instrument}.{dynamic}.{note}.aiff"
+        ratios, rel_amps = get_profile(filename)
+        profiles[note] = (ratios, rel_amps)
+        print(f"{note:>4}: {len(ratios):2d} harmonics")
+    return profiles
+
+
+def save_instruments(instruments, path="instruments.py"):
+    with open(path, "w") as file:
+        for name, profiles in instruments.items():
+            file.write(f"{name} = {{\n")
+            for note, (ratios, rel_amps) in profiles.items():
+                r = [round(float(x), 4) for x in ratios]
+                a = [round(float(x), 4) for x in rel_amps]
+                file.write(f'    "{note}": ({r},\n           {a}),\n')
+            file.write("}\n\n")
+    print(f"Saved {', '.join(instruments)} to {path}")
+
+
+piano = build_profiles("Piano", "mf")
+save_instruments({"PIANO": piano})

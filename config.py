@@ -59,3 +59,14 @@ which keeps the 10-key layout simple. The range C4-E5 lies within the
 playable range of all six instruments in the project (violin, guitar,
 piano, flute, trumpet, harp), so every instrument can play every key.
 """
+
+
+KEY_NAMES = {
+    "1": "C4", "2": "D4", "3": "E4", "4": "F4", "5": "G4",
+    "6": "A4", "7": "B4", "8": "C5", "9": "D5", "0": "E5",
+}
+
+SHARP_NAMES = { 
+    "1": "Db4", "2": "Eb4", "4": "Gb4", "5": "Ab4",
+    "6": "Bb4", "8": "Db5", "9": "Eb5",
+}

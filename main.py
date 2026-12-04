@@ -1,7 +1,8 @@
 import pygame
 import numpy as np
-from synth import make_note
-from config import SAMPLE_RATE, KEY_NOTES, SHARP_NOTES
+from synth import make_note, build_wave
+from instruments import PIANO
+from config import SAMPLE_RATE, KEY_NOTES, SHARP_NOTES, KEY_NAMES, SHARP_NAMES
 pygame.init()
 pygame.mixer.pre_init(SAMPLE_RATE, -16, 2, 512)
 
@@ -54,8 +55,10 @@ def pykey_sound(wave):
     sound = pygame.sndarray.make_sound(samples)
     return sound
 
-sounds = {key: pykey_sound(make_note(freq)) for key, freq in KEY_NOTES.items()}
-sharp_sounds = {key: pykey_sound(make_note(freq)) for key, freq in SHARP_NOTES.items()}
+sounds = {key: pykey_sound(build_wave(freq, *PIANO[KEY_NAMES[key]]))
+          for key, freq in KEY_NOTES.items()}
+sharp_sounds = {key: pykey_sound(build_wave(freq, *PIANO[SHARP_NAMES[key]]))
+                for key, freq in SHARP_NOTES.items()}
 """
 
 1. QUANTIZATION: make_note returns floats in [-1, 1], but 16-bit audio
