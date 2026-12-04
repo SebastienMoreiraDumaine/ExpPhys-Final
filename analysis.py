@@ -1,4 +1,5 @@
 import os
+import re
 import numpy as np
 import soundfile as sf
 import matplotlib.pyplot as plt
@@ -23,29 +24,6 @@ def note_to_freq(note):
     m = 12 * (octave + 1) + NOTE_INDEX[name]
     return 440 * 2 ** ((m - 69) / 12)
 
-def plot_periods(filename, n_periods=5):
-    data, sample_rate = load_sample(filename)
-    tn = np.arange(len(data)) / sample_rate
-
-    # expected frequency and period from the note in the filename
-    note = filename.split(".")[-2]    # 'Piano.mf.C4.aiff' -> 'C4'
-    f0 = note_to_freq(note)
-    T = 1 / f0
-
-    # start 0.1 s after the loudest point (past the hammer strike)
-    i_peak = np.argmax(np.abs(data))
-    t_start = tn[i_peak] + 0.1
-
-    # convert times to sample indices: n = t * f_s
-    i_start = int(t_start * sample_rate)
-    i_end = i_start + int(n_periods * T * sample_rate)
-
-    plt.plot(tn[i_start:i_end], data[i_start:i_end])
-    plt.title(f"{filename}: {n_periods} periods (f0 = {f0:.1f} Hz, T = {T*1000:.2f} ms)")
-    plt.xlabel("Time (s)")
-    plt.ylabel("Amplitude")
-    plt.grid(True, alpha=0.3)
-    plt.show()
 
 def plot_wave(filename):
     data, sample_rate = load_sample(filename)
@@ -238,26 +216,40 @@ def plot_shape_evolution(filename, levels=(0.020, 0.004), n_periods=5):
 
 #plot_shape_evolution("Piano.ff.C4.aiff")
 
-def power_spectrum(filename, t_offset=0.05, duration=0.5, plot=True):
+def power_spectrum(filename, t_offset=0.05, duration=0.5, t_start=None, plot=True):
+    """FFT of a windowed segment of the note.
+    t_start = None: start t_offset after the loudest point (piano).
+    For sustained notes (violin), pass a time in the steady middle of the note.
+    Returns (freqs, power, amps): frequency axis (Hz), |c|^2, and amplitudes."""
     data, sample_rate = load_sample(filename)
 
-    i_peak = np.argmax(np.abs(data))
-    i_start = i_peak + int(t_offset * sample_rate)
+    # 1. pick the segment
+    if t_start is None:
+        i_peak = np.argmax(np.abs(data))
+        i_start = i_peak + int(t_offset * sample_rate)
+    else:
+        i_start = int(t_start * sample_rate)
     N = int(duration * sample_rate)
     segment = data[i_start:i_start + N]
+    if len(segment) < N:
+        raise ValueError(f"{filename}: segment runs past the end of the file")
 
+    # 2. window it
     window = np.hanning(N)
     segment_w = segment * window
 
+    # 3. FFT (positive frequencies only) and the matching frequency axis
     c = np.fft.rfft(segment_w)
     freqs = np.fft.rfftfreq(N, d=1/sample_rate)
+
+    # 4. power and real amplitudes
     power = np.abs(c)**2
     amps = 2 * np.abs(c) / np.sum(window)
 
     if plot:
         power_db = 10 * np.log10(power / np.max(power) + 1e-20)
         plt.plot(freqs, power_db, linewidth=0.8)
-        plt.xlim(0, 5000)
+        plt.xlim(0, 10000)
         plt.ylim(-80, 5)
         plt.title(f"{filename}: power spectrum ({duration} s, Δf = {1/duration:.1f} Hz)")
         plt.xlabel("Frequency (Hz)")
@@ -304,33 +296,190 @@ f_n, A_n = find_harmonics(freqs, amps, f0)
 for n in range(len(f_n)):
     print(f"n={n+1:2d}  f={f_n[n]:7.1f} Hz  ratio={f_n[n]/((n+1)*f0):.4f}  "
       f"level={20*np.log10(A_n[n]/A_n[0]):6.1f} dB")
-
-
-def get_profile(filename, n_harmonics=20, search=0.25, min_db=-60):
-    f0 = note_to_freq(filename.split(".")[-2])
-    freqs, power, amps = power_spectrum(filename, plot=False)
-    f_n, A_n = find_harmonics(freqs, amps, f0, n_harmonics, search, min_db)
-    return f_n / f_n[0], A_n / A_n[0]
-
-
 KEYBOARD_NOTES = ["C4", "Db4", "D4", "Eb4", "E4", "F4", "Gb4", "G4", "Ab4", 
                   "A4", "Bb4", "B4", "C5", "Db5", "D5", "Eb5", "E5"]
 
 
-def build_profiles(instrument="Piano", dynamic="mf"):
-    """Measure the timbre profile of every keyboard note.
+# Violin
+
+def note_from_filename(filename):
+    """Find the piece of the filename that looks like a note, e.g. 'C4' or 'Db5'.
+    Works for 'Piano.mf.C4.aiff' and 'Violin.arco.ff.sulG.C4.stereo.aif'."""
+    for part in filename.split("."):
+        if re.fullmatch(r"[A-G][b#]?\d", part):
+            return part
+    raise ValueError(f"No note found in {filename}")
+
+
+def instrument_files(prefix):
+    """All sample files starting with `prefix` (e.g. 'Violin' or 'Piano.mf'),
+    sorted from lowest to highest note."""
+    files = [f for f in os.listdir(SAMPLE_DIR) if f.startswith(prefix)]
+    return sorted(files, key=lambda f: note_to_freq(note_from_filename(f)))
+
+
+def plot_periods(filename, n_periods=5, t_start=None):
+    data, sample_rate = load_sample(filename)
+    tn = np.arange(len(data)) / sample_rate
+
+    note = note_from_filename(filename)
+    f0 = note_to_freq(note)
+    T = 1 / f0
+
+    if t_start is None:
+        i_peak = np.argmax(np.abs(data))
+        t_start = tn[i_peak] + 0.1
+
+    i_start = int(t_start * sample_rate)
+    i_end = i_start + int(n_periods * T * sample_rate)
+
+    plt.plot(tn[i_start:i_end], data[i_start:i_end])
+    plt.title(f"{filename}: {n_periods} periods (f0 = {f0:.1f} Hz, T = {T*1000:.2f} ms)")
+    plt.xlabel("Time (s)")
+    plt.ylabel("Amplitude")
+    plt.grid(True, alpha=0.3)
+    plt.show()
+
+
+#plot_periods("Violin.arco.ff.sulG.C4.stereo.aif", t_start=0.8)
+#plot_periods("Violin.arco.ff.sulG.D4.stereo.aif", t_start=0.8)
+#plot_periods("Violin.arco.ff.sulG.E4.stereo.aif", t_start=0.8)
+
+#plot_wave("Violin.arco.ff.sulG.C4.stereo.aif")
+#plot_wave("Violin.arco.ff.sulG.D4.stereo.aif")
+#plot_wave("Violin.arco.ff.sulG.E4.stereo.aif")
+
+
+
+def analyze_sustain(filename, window=0.02, t_max=None):
+    """Envelope analysis for bowed / blown (sustained) notes.
+    Measures the attack, the sustain (level, steadiness, swell) and fits
+    the release decay after the player stops."""
+    data, sample_rate = load_sample(filename)
+    tn = np.arange(len(data)) / sample_rate
+    t_env, env = envelope(data, sample_rate, window)
+    idx = np.arange(len(env))
+
+    # 1. onset: first moment above 10 % of the loudest point
+    i_on = np.argmax(env > 0.1 * np.max(env))
+
+    # 2. attack: 10 % -> 90 % of the level reached in the first 0.5 s
+    #    (the player may keep swelling afterwards; that is not the attack)
+    early = (idx >= i_on) & (t_env < t_env[i_on] + 0.5)
+    early_level = np.max(env[early])
+    i_10 = np.argmax(env > 0.1 * early_level)
+    i_90 = np.argmax(env > 0.9 * early_level)
+    attack = t_env[i_90] - t_env[i_10]
+
+    # 3. sustain level: median of the loud part; release starts at the last
+    #    moment the note is still above 50 % of it
+    sustain_level = np.median(env[env > 0.5 * np.max(env)])
+    i_rel = np.where(env > 0.5 * sustain_level)[0][-1]
+    sustain = (idx >= i_90) & (idx < i_rel)
+
+    # steadiness (% fluctuation) and swell (dB per second, from a straight-line fit)
+    fluctuation = 100 * np.std(env[sustain]) / np.mean(env[sustain])
+    env_db = 20 * np.log10(np.maximum(env, 1e-12) / sustain_level)
+    swell = np.polyfit(t_env[sustain], env_db[sustain], 1)[0]
+
+    # 4. release decay: fit from the release start down to -40 dB
+    #    (Iowa files end in digital silence, so there is no noise floor to measure)
+    after = env_db[i_rel:] < -40
+    i_end = i_rel + np.argmax(after) if after.any() else len(env) - 1
+    release = (idx >= i_rel) & (idx <= i_end)
+    tau_rel, slope, intercept = fit_decay(t_env, env, release)
+
+    print(f"{filename}")
+    print(f"  sustain level      : {sustain_level:.3f} (RMS)")
+    print(f"  attack (10->90 %)  : {attack*1000:.0f} ms")
+    print(f"  sustain            : {t_env[i_rel] - t_env[i_90]:.2f} s, "
+          f"fluctuation = {fluctuation:.1f} %, swell = {swell:+.1f} dB/s")
+    print(f"  release decay      : tau = {tau_rel*1000:.0f} ms")
+
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 8))
+    fig.suptitle(f"{filename}: sustained-note envelope")
+
+    # top: waveform + envelope with attack / sustain / release shaded
+    ax1.plot(tn, data, color="lightgray", linewidth=0.5, label="waveform")
+    ax1.plot(t_env, env, color="C0", label="RMS envelope")
+    ax1.axhline(sustain_level, color="C2", linestyle="--", label="sustain level")
+    ax1.axvspan(t_env[i_10], t_env[i_90], color="C1", alpha=0.2, label="attack")
+    ax1.axvspan(t_env[i_90], t_env[i_rel], color="C2", alpha=0.1, label="sustain")
+    ax1.axvspan(t_env[i_rel], t_env[i_end], color="C3", alpha=0.2, label="release")
+    ax1.set_xlabel("Time (s)")
+    ax1.set_ylabel("Amplitude (fraction of full scale)")
+    ax1.legend(loc="upper right", fontsize=8)
+    ax1.grid(True, alpha=0.3)
+
+    # bottom: envelope in dB with the swell and release fits
+    swell_fit = np.polyval(np.polyfit(t_env[sustain], env_db[sustain], 1), t_env[sustain])
+    rel_fit = 20 * np.log10(np.exp(intercept + slope * t_env[release]) / sustain_level)
+    ax2.plot(t_env, env_db, color="C0", label="envelope")
+    ax2.plot(t_env[sustain], swell_fit, color="C2", linewidth=3, alpha=0.7,
+             label=f"sustain swell: {swell:+.1f} dB/s")
+    ax2.plot(t_env[release], rel_fit, color="C3", linewidth=3, alpha=0.7,
+             label=f"release: tau = {tau_rel*1000:.0f} ms")
+    ax2.set_xlabel("Time (s)")
+    ax2.set_ylabel("Level (dB relative to sustain)")
+    ax2.set_ylim(-60, 10)
+    ax2.legend()
+    ax2.grid(True, alpha=0.3)
+
+    if t_max is None:
+        t_max = t_env[i_end] + 0.3
+    ax1.set_xlim(0, t_max)
+    ax2.set_xlim(0, t_max)
+
+    plt.tight_layout()
+    plt.show()
+
+    return {"attack": attack, "sustain_level": sustain_level,
+            "fluctuation": fluctuation, "swell": swell, "tau_release": tau_rel}
+
+def get_profile(filename, t_start=None, **kwargs):
+    """Measure a sample's timbre: returns (ratios, rel_amps) = (f_n/f_1, A_n/A_1).
+    t_start goes to power_spectrum, any other setting goes to find_harmonics."""
+    f0 = note_to_freq(note_from_filename(filename))
+    freqs, power, amps = power_spectrum(filename, t_start=t_start, plot=False)
+    f_n, A_n = find_harmonics(freqs, amps, f0, **kwargs)
+    return f_n / f_n[0], A_n / A_n[0]
+
+
+def build_profiles(prefix, t_start=None, **kwargs):
+    """Measure the profile of every keyboard note for one instrument.
+    prefix: start of the filenames, e.g. 'Piano.mf' or 'Violin'.
+    Notes with no sample borrow the profile of the nearest measured note.
     Returns {note: (ratios, rel_amps)}."""
+    # which keyboard notes have a sample?
+    files = {note_from_filename(f): f for f in instrument_files(prefix)}
+
     profiles = {}
     for note in KEYBOARD_NOTES:
-        filename = f"{instrument}.{dynamic}.{note}.aiff"
-        ratios, rel_amps = get_profile(filename)
-        profiles[note] = (ratios, rel_amps)
-        print(f"{note:>4}: {len(ratios):2d} harmonics")
-    return profiles
+        if note in files:
+            profiles[note] = get_profile(files[note], t_start=t_start, **kwargs)
+            print(f"{note:>4}: {len(profiles[note][0]):2d} harmonics")
+
+    # fill the gaps with the nearest measured note (by frequency)
+    measured = list(profiles)
+    for note in KEYBOARD_NOTES:
+        if note not in profiles:
+            nearest = min(measured, key=lambda m: abs(note_to_freq(m) - note_to_freq(note)))
+            profiles[note] = profiles[nearest]
+            print(f"{note:>4}: no sample -> borrowing {nearest}")
+
+    # keep the keyboard order
+    return {note: profiles[note] for note in KEYBOARD_NOTES}
 
 
 def save_instruments(instruments, path="instruments.py"):
+    """Write the profiles to a Python file so main.py can import them
+    without needing the samples or doing any FFTs."""
     with open(path, "w") as file:
+        file.write('"""\ninstruments.py - measured timbre profiles '
+                   '(generated by analysis.py, do not edit by hand).\n\n'
+                   'Each note maps to (ratios, rel_amps):\n'
+                   '    ratios   = f_n / f_1  (harmonic frequency ratios, includes inharmonicity)\n'
+                   '    rel_amps = A_n / A_1  (harmonic amplitudes relative to the fundamental)\n"""\n\n')
         for name, profiles in instruments.items():
             file.write(f"{name} = {{\n")
             for note, (ratios, rel_amps) in profiles.items():
@@ -341,5 +490,8 @@ def save_instruments(instruments, path="instruments.py"):
     print(f"Saved {', '.join(instruments)} to {path}")
 
 
-piano = build_profiles("Piano", "mf")
-save_instruments({"PIANO": piano})
+piano = build_profiles("Piano.mf")
+violin = build_profiles("Violin", t_start=0.5, n_harmonics=40)
+save_instruments({"PIANO": piano, "VIOLIN": violin})
+
+

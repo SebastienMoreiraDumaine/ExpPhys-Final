@@ -1,10 +1,12 @@
 import pygame
 import numpy as np
-from synth import make_note, build_wave
-from instruments import PIANO
+from synth import build_wave, build_sustained
+from instruments import PIANO, VIOLIN
 from config import SAMPLE_RATE, KEY_NOTES, SHARP_NOTES, KEY_NAMES, SHARP_NAMES
+
+pygame.mixer.pre_init(SAMPLE_RATE, -16, 2, 512)   # must come BEFORE pygame.init()
 pygame.init()
-pygame.mixer.pre_init(SAMPLE_RATE, -16, 2, 512)
+pygame.mixer.set_num_channels(32)                  # allow many notes at once (default is 8)
 
 
 #Variables for display
@@ -22,8 +24,8 @@ RAINBOW = [
 TITLE_ART = r"""
  ____  __   __ _  __ _____ __   __
 |  _ \ \ \ / /| |/ /| ____|\ \ / /
-| |_) | \ V / | ' / |  _|   \ V / 
-|  __/   | |  | . \ | |___   | |  
+| |_) | \ V / | ' / |  _|   \ V /
+|  __/   | |  | . \ | |___   | |
 |_|      |_|  |_|\_\|_____|  |_|
 
 """
@@ -55,27 +57,29 @@ def pykey_sound(wave):
     sound = pygame.sndarray.make_sound(samples)
     return sound
 
-sounds = {key: pykey_sound(build_wave(freq, *PIANO[KEY_NAMES[key]]))
-          for key, freq in KEY_NOTES.items()}
-sharp_sounds = {key: pykey_sound(build_wave(freq, *PIANO[SHARP_NAMES[key]]))
-                for key, freq in SHARP_NOTES.items()}
-"""
+INSTRUMENTS = {
+    "piano":  {"profiles": PIANO,
+               "builder": lambda f, r, a: build_wave(f, r, a, duration=4.0),
+               "release_ms": 150},
+    "violin": {"profiles": VIOLIN,
+               "builder": build_sustained,
+               "release_ms": 200},
+}
 
-1. QUANTIZATION: make_note returns floats in [-1, 1], but 16-bit audio
-    stores integers in [-32768, 32767]. Multiplying by 32767 maps the
-    float range onto the integer range, and .astype(np.int16) converts
-    the type. (32767 rather than 32768 so +1.0 doesn't overflow.)
-    16 bits gives 2^16 = 65536 levels, a dynamic range of about
-    20*log10(65536) ~ 96 dB.
 
-2. MONO -> STEREO: the wave is a single column (mono), but the mixer
-    was set to stereo, so it expects an array of shape (N, 2):
-    one column per ear. np.column_stack places two copies side by side,
-    so both ears get the identical signal and the note sounds centered.
+def make_sounds(name):
+    profiles = INSTRUMENTS[name]["profiles"]
+    build = INSTRUMENTS[name]["builder"]
+    sounds = {key: pykey_sound(build(freq, *profiles[KEY_NAMES[key]]))
+              for key, freq in KEY_NOTES.items()}
+    sharp_sounds = {key: pykey_sound(build(freq, *profiles[SHARP_NAMES[key]]))
+                    for key, freq in SHARP_NOTES.items()}
+    return sounds, sharp_sounds
 
-3. pygame.sndarray.make_sound wraps the array in a Sound object
-    that can be played with .play().
-"""
+
+ALL_SOUNDS = {name: make_sounds(name) for name in INSTRUMENTS}
+instrument = "piano"     # current instrument
+active = {}              # key name -> channel of the note currently held down
 
 #Window Setup
 
@@ -94,20 +98,35 @@ while running:
     for event in pygame.event.get():
         if event.type == pygame.QUIT:
             running = False
+
         elif event.type == pygame.KEYDOWN:
             if state == "title":
                 if event.key == pygame.K_RETURN:
                     state = "menu"
             elif state == "menu":
-                 key = pygame.key.name(event.key)
-                 shift = event.mod & pygame.KMOD_SHIFT
-                 if event.key == pygame.K_ESCAPE:
-                     state = "title"
-                 if shift and key in sharp_sounds:
-                     sharp_sounds[key].play()
-                 elif not shift and key in sounds:
-                     sounds[key].play()
-                
+                key = pygame.key.name(event.key)
+                shift = event.mod & pygame.KMOD_SHIFT
+                if event.key == pygame.K_ESCAPE:
+                    state = "title"
+                elif key == "p":
+                    instrument = "piano"
+                elif key == "v":
+                    instrument = "violin"
+                else:
+                    sounds, sharp_sounds = ALL_SOUNDS[instrument]
+                    sound = sharp_sounds.get(key) if shift else sounds.get(key)
+                    if sound is not None:
+                        if key in active:            # key pressed again: restart the note
+                            active[key].stop()
+                        channel = sound.play()       # start the note...
+                        if channel is not None:
+                            active[key] = channel    # ...and remember where it plays
+
+        elif event.type == pygame.KEYUP and state == "menu":
+            key = pygame.key.name(event.key)
+            if key in active:                        # key let go: fade the note out
+                active.pop(key).fadeout(INSTRUMENTS[instrument]["release_ms"])
+
     if state == "title":
         screen.fill(BG_COLOR)
         draw_centered("Welcome to", small_font, TEXT_COLOR, 90)
@@ -116,6 +135,10 @@ while running:
 
     elif state == "menu":
         screen.fill(BG_COLOR)
+        draw_centered(f"Instrument: {instrument.upper()}", small_font, TEXT_COLOR, 200)
+        draw_centered("P = piano    V = violin    Esc = back", small_font, TEXT_COLOR, 260)
+        draw_centered("Keys 1-0 = notes    Shift = sharps    Hold to sustain",
+                      small_font, TEXT_COLOR, 320)
 
     pygame.display.flip()
     clock.tick(60)
