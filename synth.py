@@ -1,7 +1,7 @@
 import numpy as np
 from config import SAMPLE_RATE
 
-def make_note(freq, duration=1.0, volume = 0.5):
+def make_note(freq, duration=1.0, volume = 0.3):
     t = np.linspace(0, duration, int(SAMPLE_RATE*duration), endpoint=False)
     wave = volume*np.sin(2*np.pi*freq*t)
     return wave

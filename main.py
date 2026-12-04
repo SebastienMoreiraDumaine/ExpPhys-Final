@@ -1,8 +1,9 @@
 import pygame
 import numpy as np
 from synth import make_note
+from config import SAMPLE_RATE, KEY_NOTES, SHARP_NOTES
 pygame.init()
-from config import SAMPLE_RATE, KEY_NOTES
+pygame.mixer.pre_init(SAMPLE_RATE, -16, 2, 512)
 
 
 #Variables for display
@@ -33,6 +34,7 @@ def draw_centered(text, font, color, y):
     rect = surface.get_rect(center=(WIDTH // 2, y))
     screen.blit(surface, rect)
 
+
 def draw_ascii(art, font, top):
     lines = art.strip("\n").split("\n")
     line_height = font.get_linesize()
@@ -45,7 +47,6 @@ def draw_ascii(art, font, top):
         screen.blit(surface, (left, y))
 
 #Setup audio
-pygame.mixer.pre_init(SAMPLE_RATE, -16, 2, 512)
 
 def pykey_sound(wave):
     samples = (wave * 32767).astype(np.int16)
@@ -54,7 +55,7 @@ def pykey_sound(wave):
     return sound
 
 sounds = {key: pykey_sound(make_note(freq)) for key, freq in KEY_NOTES.items()}
-
+sharp_sounds = {key: pykey_sound(make_note(freq)) for key, freq in SHARP_NOTES.items()}
 """
 
 1. QUANTIZATION: make_note returns floats in [-1, 1], but 16-bit audio
@@ -85,6 +86,7 @@ clock = pygame.time.Clock()
 running = True
 state = "title"
 
+
 while running:
     for event in pygame.event.get():
         if event.type == pygame.QUIT:
@@ -94,11 +96,15 @@ while running:
                 if event.key == pygame.K_RETURN:
                     state = "menu"
             elif state == "menu":
+                 key = pygame.key.name(event.key)
+                 shift = event.mod & pygame.KMOD_SHIFT
                  if event.key == pygame.K_ESCAPE:
                      state = "title"
-                 if event.unicode in sounds:
-                     sounds[event.unicode].play()
-
+                 if shift and key in sharp_sounds:
+                     sharp_sounds[key].play()
+                 elif not shift and key in sounds:
+                     sounds[key].play()
+                
     if state == "title":
         screen.fill(BG_COLOR)
         draw_centered("Welcome to", small_font, TEXT_COLOR, 90)
