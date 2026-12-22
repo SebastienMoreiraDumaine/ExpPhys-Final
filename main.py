@@ -78,8 +78,8 @@ def make_sounds(name):
 
 
 ALL_SOUNDS = {name: make_sounds(name) for name in INSTRUMENTS}
-instrument = "piano"     # current instrument
-active = {}              # key name -> channel of the note currently held down
+instrument = "piano"   
+active = {}             
 
 #Window Setup
 

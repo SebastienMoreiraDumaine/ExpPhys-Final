@@ -217,13 +217,8 @@ def plot_shape_evolution(filename, levels=(0.020, 0.004), n_periods=5):
 #plot_shape_evolution("Piano.ff.C4.aiff")
 
 def power_spectrum(filename, t_offset=0.05, duration=0.5, t_start=None, plot=True):
-    """FFT of a windowed segment of the note.
-    t_start = None: start t_offset after the loudest point (piano).
-    For sustained notes (violin), pass a time in the steady middle of the note.
-    Returns (freqs, power, amps): frequency axis (Hz), |c|^2, and amplitudes."""
     data, sample_rate = load_sample(filename)
 
-    # 1. pick the segment
     if t_start is None:
         i_peak = np.argmax(np.abs(data))
         i_start = i_peak + int(t_offset * sample_rate)
@@ -233,16 +228,12 @@ def power_spectrum(filename, t_offset=0.05, duration=0.5, t_start=None, plot=Tru
     segment = data[i_start:i_start + N]
     if len(segment) < N:
         raise ValueError(f"{filename}: segment runs past the end of the file")
-
-    # 2. window it
     window = np.hanning(N)
     segment_w = segment * window
 
-    # 3. FFT (positive frequencies only) and the matching frequency axis
     c = np.fft.rfft(segment_w)
     freqs = np.fft.rfftfreq(N, d=1/sample_rate)
 
-    # 4. power and real amplitudes
     power = np.abs(c)**2
     amps = 2 * np.abs(c) / np.sum(window)
 
@@ -286,7 +277,8 @@ def find_harmonics(freqs, amps, f0, n_harmonics=20, search=0.25, min_db=-60):
     return np.array(f_n), np.array(A_n)
 
 
-power_spectrum("Piano.mf.C4.aiff")
+#power_spectrum("Piano.mf.C4.aiff")
+#power_spectrum("Violin.arco.ff.sulG.C4.stereo.aif", t_start=0.8)
 
 filename = "Piano.mf.C4.aiff"
 f0 = note_to_freq(filename.split(".")[-2])
@@ -436,30 +428,26 @@ def analyze_sustain(filename, window=0.02, t_max=None):
     return {"attack": attack, "sustain_level": sustain_level,
             "fluctuation": fluctuation, "swell": swell, "tau_release": tau_rel}
 
-def get_profile(filename, t_start=None, **kwargs):
-    """Measure a sample's timbre: returns (ratios, rel_amps) = (f_n/f_1, A_n/A_1).
-    t_start goes to power_spectrum, any other setting goes to find_harmonics."""
+def get_profile(filename, t_start=None, n_harmonics=20, search=0.25, min_db=-60):
     f0 = note_to_freq(note_from_filename(filename))
     freqs, power, amps = power_spectrum(filename, t_start=t_start, plot=False)
-    f_n, A_n = find_harmonics(freqs, amps, f0, **kwargs)
+    f_n, A_n = find_harmonics(freqs, amps, f0, n_harmonics=n_harmonics,
+                              search=search, min_db=min_db)
     return f_n / f_n[0], A_n / A_n[0]
 
 
-def build_profiles(prefix, t_start=None, **kwargs):
-    """Measure the profile of every keyboard note for one instrument.
-    prefix: start of the filenames, e.g. 'Piano.mf' or 'Violin'.
-    Notes with no sample borrow the profile of the nearest measured note.
-    Returns {note: (ratios, rel_amps)}."""
-    # which keyboard notes have a sample?
+def build_profiles(prefix, t_start=None, n_harmonics=20, search=0.25, min_db=-60):
     files = {note_from_filename(f): f for f in instrument_files(prefix)}
 
     profiles = {}
     for note in KEYBOARD_NOTES:
         if note in files:
-            profiles[note] = get_profile(files[note], t_start=t_start, **kwargs)
+            profiles[note] = get_profile(files[note], t_start=t_start,
+                                         n_harmonics=n_harmonics,
+                                         search=search, min_db=min_db)
             print(f"{note:>4}: {len(profiles[note][0]):2d} harmonics")
 
-    # fill the gaps with the nearest measured note (by frequency)
+
     measured = list(profiles)
     for note in KEYBOARD_NOTES:
         if note not in profiles:
@@ -493,5 +481,4 @@ def save_instruments(instruments, path="instruments.py"):
 piano = build_profiles("Piano.mf")
 violin = build_profiles("Violin", t_start=0.5, n_harmonics=40)
 save_instruments({"PIANO": piano, "VIOLIN": violin})
-
 
